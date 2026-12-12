@@ -1385,16 +1385,24 @@ static void lunar_date_init_i18n(void)
 
     if (!_lunar_calendar_gettext_initialized)
     {
-#ifdef G_OS_WIN32
-        g_autofree gchar *prgdir = NULL;
-        g_autofree gchar *localedir = NULL;
+        /* Allow overriding the compiled-in locale directory. This is used by
+         * the test suite and helps with relocatable installations. */
+        const gchar *localedir = g_getenv ("LUNAR_DATE_LOCALEDIR");
 
-        prgdir =  g_win32_get_package_installation_directory_of_module(NULL);
-        localedir = g_build_filename (prgdir, "locale", NULL);
-        bindtextdomain (GETTEXT_PACKAGE, localedir);
+        if (localedir == NULL || *localedir == '\0')
+        {
+#ifdef G_OS_WIN32
+            g_autofree gchar *prgdir = NULL;
+            g_autofree gchar *win_localedir = NULL;
+
+            prgdir =  g_win32_get_package_installation_directory_of_module(NULL);
+            win_localedir = g_build_filename (prgdir, "locale", NULL);
+            localedir = win_localedir;
 #else
-        bindtextdomain (GETTEXT_PACKAGE, LUNAR_DATE_LOCALEDIR);
+            localedir = LUNAR_DATE_LOCALEDIR;
 #endif
+        }
+        bindtextdomain (GETTEXT_PACKAGE, localedir);
 
 #ifdef HAVE_BIND_TEXTDOMAIN_CODESET
         bind_textdomain_codeset (GETTEXT_PACKAGE, "UTF-8");

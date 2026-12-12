@@ -3,10 +3,18 @@
  * Copyright (C) 2007-2025 yetist <yetist@gmail.com>
  */
 
+#if HAVE_CONFIG_H
+#include <config.h>
+#endif
 #include <lunar-date.h>
 #include <stdlib.h>
 #include <glib/gprintf.h>
 #include <glib/gi18n.h>
+
+/* Locale directory of the translations built in the source tree. */
+#ifndef TEST_LOCALEDIR
+#define TEST_LOCALEDIR LUNAR_DATE_LOCALEDIR
+#endif
 
 static const struct {
 	GDateYear year;
@@ -146,7 +154,7 @@ static void test_lunar_date(void);
 static void test_holiday_date(void);
 static void test_custom_holiday(void);
 
-static gboolean is_installed(void)
+static gboolean translations_available(void)
 {
 	const char *result;
 	result = g_dgettext ("lunar-date", "y\304\253");
@@ -172,7 +180,7 @@ static void test_solar_date(void)
 		if (error != NULL)
 			g_error_free(error);
 		value = lunar_date_strftime(date, solar_array[i].format);
-		if (is_installed()) {
+		if (translations_available()) {
 			g_assert_cmpstr (solar_array[i].local_value, ==, value);
 		} else {
 			g_assert_cmpstr (solar_array[i].raw_value, ==, value);
@@ -198,7 +206,7 @@ void test_lunar_date(void)
 		if (error != NULL)
 			g_error_free(error);
 		value = lunar_date_strftime(date, lunar_array[i].format);
-		if (is_installed()) {
+		if (translations_available()) {
 			g_assert_cmpstr (lunar_array[i].local_value, ==, value);
 		} else {
 			g_assert_cmpstr (lunar_array[i].raw_value, ==, value);
@@ -265,11 +273,16 @@ int main (int argc, char* argv[])
 {
 	/* Test in chinese locale env */
 	g_setenv("LC_ALL", "zh_CN.utf8", TRUE);
+
+	/* Use the translations from the build tree instead of the installed ones. */
+	g_setenv("LUNAR_DATE_LOCALEDIR", TEST_LOCALEDIR, TRUE);
+	bindtextdomain("lunar-date", TEST_LOCALEDIR);
+
 	setlocale (LC_ALL, "");
 	g_test_init (&argc, &argv, NULL);
 	g_test_add_func ("/date/solar", test_solar_date);
 	g_test_add_func ("/date/lunar", test_lunar_date);
-	if (is_installed()) {
+	if (translations_available()) {
 		g_test_add_func ("/date/holiday", test_holiday_date);
 		g_test_add_func ("/date/holiday/custom", test_custom_holiday);
 	}
