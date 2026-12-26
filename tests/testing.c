@@ -8,6 +8,7 @@
 #endif
 #include <lunar-date.h>
 #include <stdlib.h>
+#include <string.h>
 #include <glib/gprintf.h>
 #include <glib/gi18n.h>
 
@@ -153,6 +154,10 @@ static void test_solar_date(void);
 static void test_lunar_date(void);
 static void test_holiday_date(void);
 static void test_custom_holiday(void);
+static void test_date_limits(void);
+static void test_constellation(void);
+static void test_week_holiday(void);
+static void test_long_holiday(void);
 
 static gboolean translations_available(void)
 {
@@ -269,6 +274,140 @@ static void test_custom_holiday(void)
 	lunar_date_free(date);
 }
 
+static void test_date_limits(void)
+{
+	LunarDate *date;
+	GError *error = NULL;
+	gchar *value;
+	gchar *holiday;
+
+	date = lunar_date_new();
+
+	lunar_date_set_solar_date(date, 1900, 1, 30, 12, &error);
+	g_assert_error(error, LUNAR_DATE_ERROR, LUNAR_DATE_ERROR_MONTH);
+	g_clear_error(&error);
+
+	lunar_date_set_solar_date(date, 1900, 1, 31, 12, &error);
+	g_assert_no_error(error);
+	holiday = lunar_date_get_holiday(date, ";");
+	g_free(holiday);
+	value = lunar_date_strftime(date, "%(Y8)");
+	g_assert_nonnull(value);
+	g_free(value);
+
+	lunar_date_set_solar_date(date, 1900, 2, 4, 12, &error);
+	g_assert_no_error(error);
+	holiday = lunar_date_get_holiday(date, ";");
+	g_free(holiday);
+
+	lunar_date_set_solar_date(date, 2100, 12, 31, 12, &error);
+	g_assert_no_error(error);
+	holiday = lunar_date_get_holiday(date, ";");
+	g_free(holiday);
+
+	lunar_date_set_solar_date(date, 2101, 1, 1, 12, &error);
+	g_assert_error(error, LUNAR_DATE_ERROR, LUNAR_DATE_ERROR_YEAR);
+	g_clear_error(&error);
+
+	lunar_date_set_solar_date(date, 2024, 2, 30, 12, &error);
+	g_assert_error(error, LUNAR_DATE_ERROR, LUNAR_DATE_ERROR_DAY);
+	g_clear_error(&error);
+
+	lunar_date_set_lunar_date(date, 2024, 1, 0, 12, FALSE, &error);
+	g_assert_error(error, LUNAR_DATE_ERROR, LUNAR_DATE_ERROR_DAY);
+	g_clear_error(&error);
+
+	lunar_date_set_lunar_date(date, 2024, 1, 31, 12, FALSE, &error);
+	g_assert_error(error, LUNAR_DATE_ERROR, LUNAR_DATE_ERROR_DAY);
+	g_clear_error(&error);
+
+	lunar_date_free(date);
+
+	date = lunar_date_new();
+	g_object_unref(date);
+}
+
+static void check_constellation(LunarDate *date,
+                                GDateYear year, GDateMonth month, GDateDay day,
+                                const gchar *raw_value, const gchar *local_value)
+{
+	GError *error = NULL;
+	gchar *value;
+
+	lunar_date_set_solar_date(date, year, month, day, 12, &error);
+	g_assert_no_error(error);
+	value = lunar_date_get_constellation(date);
+	if (translations_available()) {
+		g_assert_cmpstr(value, ==, local_value);
+	} else {
+		g_assert_cmpstr(value, ==, raw_value);
+	}
+	g_free(value);
+}
+
+static void test_constellation(void)
+{
+	LunarDate *date = lunar_date_new();
+
+	check_constellation(date, 2024, 1, 1, "Capricornus", "摩羯座");
+	check_constellation(date, 2024, 12, 21, "Sagittarius", "射手座");
+	check_constellation(date, 2024, 12, 22, "Capricornus", "摩羯座");
+	check_constellation(date, 2024, 12, 31, "Capricornus", "摩羯座");
+	check_constellation(date, 2025, 12, 21, "Sagittarius", "射手座");
+	check_constellation(date, 2025, 12, 22, "Capricornus", "摩羯座");
+	check_constellation(date, 2025, 12, 31, "Capricornus", "摩羯座");
+
+	lunar_date_free(date);
+}
+
+static void test_week_holiday(void)
+{
+	LunarDate *date = lunar_date_new();
+	GError *error = NULL;
+	gchar *holiday;
+
+	lunar_date_set_solar_date(date, 2016, 5, 8, 12, &error);
+	g_assert_no_error(error);
+	lunar_date_set_week_holiday(date, 6, 3, 0, "JunThirdSunday");
+
+	lunar_date_set_solar_date(date, 2016, 6, 19, 12, &error);
+	g_assert_no_error(error);
+	holiday = lunar_date_get_holiday(date, ";");
+	g_assert_cmpstr(holiday, ==, "JunThirdSunday");
+	g_free(holiday);
+
+	lunar_date_free(date);
+}
+
+static void test_long_holiday(void)
+{
+	LunarDate *date = lunar_date_new();
+	GError *error = NULL;
+	gchar *big;
+	gchar *pipe_big;
+	gchar *holiday;
+
+	big = g_malloc0(2048);
+	memset(big, 'A', 2047);
+
+	lunar_date_set_solar_date(date, 2024, 5, 10, 12, &error);
+	g_assert_no_error(error);
+	lunar_date_set_solar_holiday(date, 5, 10, big);
+	holiday = lunar_date_get_holiday(date, ";");
+	g_assert_cmpstr(holiday, ==, big);
+	g_free(holiday);
+
+	pipe_big = g_strdup_printf("short|%s", big);
+	lunar_date_set_solar_holiday(date, 5, 10, pipe_big);
+	holiday = lunar_date_get_holiday(date, ";");
+	g_assert_cmpstr(holiday, ==, big);
+	g_free(holiday);
+
+	g_free(pipe_big);
+	g_free(big);
+	lunar_date_free(date);
+}
+
 int main (int argc, char* argv[])
 {
 	/* Test in chinese locale env */
@@ -282,6 +421,10 @@ int main (int argc, char* argv[])
 	g_test_init (&argc, &argv, NULL);
 	g_test_add_func ("/date/solar", test_solar_date);
 	g_test_add_func ("/date/lunar", test_lunar_date);
+	g_test_add_func ("/date/limits", test_date_limits);
+	g_test_add_func ("/date/constellation", test_constellation);
+	g_test_add_func ("/date/holiday/week", test_week_holiday);
+	g_test_add_func ("/date/holiday/long", test_long_holiday);
 	if (translations_available()) {
 		g_test_add_func ("/date/holiday", test_holiday_date);
 		g_test_add_func ("/date/holiday/custom", test_custom_holiday);

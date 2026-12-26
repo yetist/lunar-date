@@ -92,15 +92,17 @@ static void lunar_date_finalize (GObject *gobject)
     LunarDate *date;
 
     date = LUNAR_DATE (gobject);
-    if (date->holiday_solar != NULL) {
-        g_hash_table_destroy (date->holiday_solar);
-    }
-    if (date->holiday_lunar != NULL) {
-        g_hash_table_destroy (date->holiday_lunar);
-    }
-    if (date->holiday_week != NULL) {
-        g_hash_table_destroy (date->holiday_week);
-    }
+    g_clear_pointer (&date->solar, g_free);
+    g_clear_pointer (&date->lunar, g_free);
+    g_clear_pointer (&date->lunar2, g_free);
+    g_clear_pointer (&date->gan, g_free);
+    g_clear_pointer (&date->zhi, g_free);
+    g_clear_pointer (&date->gan2, g_free);
+    g_clear_pointer (&date->zhi2, g_free);
+    g_clear_pointer (&date->holiday_solar, g_hash_table_destroy);
+    g_clear_pointer (&date->holiday_lunar, g_hash_table_destroy);
+    g_clear_pointer (&date->holiday_week, g_hash_table_destroy);
+
     G_OBJECT_CLASS (lunar_date_parent_class)->finalize (gobject);
 }
 
@@ -132,24 +134,41 @@ static void lunar_date_init_holiday (LunarDate *date)
                                                g_free, g_free);
 
     resource = lunar_date_get_resource();
+    if (resource == NULL)
+        return;
     bytes = g_resource_lookup_data (resource, "/org/moses/lunar/holiday.dat",
                                     G_RESOURCE_LOOKUP_FLAGS_NONE, NULL);
+    if (bytes == NULL)
+        return;
     data = g_bytes_get_data (bytes, &size);
+    if (data == NULL) {
+        g_bytes_unref (bytes);
+        return;
+    }
 
     keyfile = g_key_file_new();
-    g_key_file_load_from_data (keyfile, data, size,  G_KEY_FILE_NONE, NULL);
+    if (!g_key_file_load_from_data (keyfile, data, size, G_KEY_FILE_NONE, NULL)) {
+        g_key_file_free (keyfile);
+        g_bytes_unref (bytes);
+        return;
+    }
 
     groups = g_key_file_get_groups (keyfile, &size);
-    while(i < size) {
+    while (groups != NULL && i < size) {
         j = 0;
         keys = g_key_file_get_keys (keyfile, groups[i], &len, NULL);
-        while(j < len) {
+        while (keys != NULL && j < len) {
             g_autofree gchar *value;
 
             value = g_key_file_get_locale_string (keyfile, groups[i], keys[j],
                                                   NULL, NULL);
+            if (value == NULL) {
+                j++;
+                continue;
+            }
             p = strchr(keys[j], '[');
-            *p = '\0';
+            if (p != NULL)
+                *p = '\0';
             if (g_ascii_strcasecmp(groups[i], "SOLAR") == 0 ) {
                 g_hash_table_insert(date->holiday_solar, g_strdup(keys[j]),
                                     g_strdup(value));
@@ -271,7 +290,7 @@ void lunar_date_set_solar_date (LunarDate *date,
 {
     GError *calc_error = NULL;
 
-    if (year < BEGIN_YEAR || year > BEGIN_YEAR+NUM_OF_YEARS)
+    if (year < BEGIN_YEAR || year >= BEGIN_YEAR+NUM_OF_YEARS)
     {
         g_set_error(error, LUNAR_DATE_ERROR, LUNAR_DATE_ERROR_YEAR,
                     _("Year out of range.(from 1900 to 2100)."));
@@ -288,6 +307,12 @@ void lunar_date_set_solar_date (LunarDate *date,
 	g_set_error(error, LUNAR_DATE_ERROR, LUNAR_DATE_ERROR_MONTH,
 		    _("The month value is invalid."));
 	return;
+    }
+
+    if (day < 1 || day > g_date_get_days_in_month (month, year)) {
+        g_set_error(error, LUNAR_DATE_ERROR, LUNAR_DATE_ERROR_DAY,
+                    _("Day out of range: \"%d\""), day);
+        return;
     }
 
     if (hour == 24) hour = 0;
@@ -354,6 +379,16 @@ void lunar_date_set_lunar_date (LunarDate *date,
                     LUNAR_DATE_ERROR,
                     LUNAR_DATE_ERROR_MONTH,
                     _("Month out of range."));
+        return;
+    }
+
+    if (day < 1 || day > 30)
+    {
+        g_set_error(error,
+                    LUNAR_DATE_ERROR,
+                    LUNAR_DATE_ERROR_DAY,
+                    _("Day out of range: \"%d\""),
+                    day);
         return;
     }
 
@@ -454,11 +489,12 @@ void lunar_date_set_week_holiday(LunarDate *date, GDateMonth month,
     gchar key[10];
 
     g_return_if_fail( date != NULL);
+    g_return_if_fail( g_date_valid_month (month));
     g_return_if_fail( week_of_month >= 1 && week_of_month <= 5);
     g_return_if_fail( day_of_week >= 0 && day_of_week <= 6);
     g_return_if_fail( holiday != NULL);
 
-    g_snprintf(key, sizeof(key), "%02d%01d%01d", date->solar->month,
+    g_snprintf(key, sizeof(key), "%02d%01d%01d", (gint) month,
                week_of_month, day_of_week);
     if (g_hash_table_lookup(date->holiday_week, key) != NULL) {
         g_hash_table_remove(date->holiday_week, key);
@@ -513,6 +549,23 @@ static gint check_statutory_holiday (GDateYear year,
     return ret;
 }
 
+static void append_holiday_value (GString *jieri, const gchar *value, gboolean full)
+{
+    const gchar *p;
+
+    if (value == NULL)
+        return;
+
+    p = strchr (value, '|');
+    if (p == NULL) {
+        g_string_append (jieri, value);
+    } else if (full) {
+        g_string_append (jieri, p + 1);
+    } else {
+        g_string_append_len (jieri, value, p - value);
+    }
+}
+
 /**
  * lunar_date_get_real_holiday:
  * @date: a #LunarDate
@@ -533,10 +586,8 @@ static gchar* lunar_date_get_real_holiday (LunarDate *date,
 {
     GString*      jieri;
     gint          i, weekday, weekth;
-    gchar         buf[256];
+    gchar         buf[32];
     gpointer      value;
-    static gchar  str_jq[24][20];
-    gchar         yc[5] = {str_jq[0][0], str_jq[0][1], str_jq[0][2], str_jq[0][3], '\0'};
 
     g_return_val_if_fail(date != NULL, NULL);
     g_return_val_if_fail(delimiter != NULL, NULL);
@@ -546,38 +597,14 @@ static gchar* lunar_date_get_real_holiday (LunarDate *date,
     //append Lunar holiday.
     g_snprintf(buf, sizeof(buf), "%02d%02d", date->lunar->month, date->lunar->day);
     if (g_hash_table_lookup_extended(date->holiday_lunar, buf, NULL, &value)) {
-        gchar *p;
-        strcpy(buf, value);
-        buf[strlen(buf)] = '\0';
-        if ((p = strchr(buf, '|')) != NULL) {
-            *p = '\0';
-            if (full) {
-                jieri=g_string_append(jieri, ++p);
-            }else {
-                jieri=g_string_append(jieri, buf);
-            }
-        } else {
-            jieri=g_string_append(jieri, value);
-        }
+        append_holiday_value (jieri, value, full);
     }
 
     //append solar holiday.
     g_snprintf(buf, sizeof(buf), "%02d%02d", date->solar->month, date->solar->day);
     if (g_hash_table_lookup_extended(date->holiday_solar, buf, NULL, &value)) {
-        gchar *p;
-        strcpy(buf, value);
-        buf[strlen(buf)] = '\0';
         if (jieri->len > 0) jieri=g_string_append(jieri, delimiter);
-        if ((p = strchr(buf, '|')) != NULL) {
-            *p = '\0';
-            if (full) {
-                jieri=g_string_append(jieri, ++p);
-            }else {
-                jieri=g_string_append(jieri, buf);
-            }
-        } else {
-            jieri=g_string_append(jieri, value);
-        }
+        append_holiday_value (jieri, value, full);
     }
 
     //append week holiday.
@@ -585,20 +612,8 @@ static gchar* lunar_date_get_real_holiday (LunarDate *date,
     weekth = get_weekth_of_month ( date->solar->day);
     g_snprintf(buf, sizeof(buf), "%02d%01d%01d", date->solar->month, weekth, weekday);
     if (g_hash_table_lookup_extended(date->holiday_week, buf, NULL, &value)) {
-        gchar *p;
-        strcpy(buf, value);
-        buf[strlen(buf)] = '\0';
         if (jieri->len > 0) jieri=g_string_append(jieri, delimiter);
-        if ((p = strchr(buf, '|')) != NULL) {
-            *p = '\0';
-            if (full) {
-                jieri=g_string_append(jieri, ++p);
-            }else {
-                jieri=g_string_append(jieri, buf);
-            }
-        } else {
-            jieri=g_string_append(jieri, value);
-        }
+        append_holiday_value (jieri, value, full);
     }
 
     // statutory_holidays
@@ -620,24 +635,16 @@ static gchar* lunar_date_get_real_holiday (LunarDate *date,
     }
 
     //jie2qi4
-    if(atoi(yc) != date->solar->year)
-    {
-        for(i=0; i<24; i++)
-        {
-            year_jieqi(date->solar->year, i, str_jq[i]);
-        }
-    }
     g_snprintf(buf, sizeof(buf), "%04d%02d%02d", date->solar->year, date->solar->month, date->solar->day);
     for (i=0; i<24; i++)
     {
-        gchar** jq_day;
-        jq_day = g_strsplit(str_jq[i], " ", 2);
-        if (g_ascii_strcasecmp(jq_day[0], buf) == 0)
+        gchar jq[LUNAR_DATE_JIEQI_STR_LEN];
+        year_jieqi (date->solar->year, i, jq);
+        if (jq[0] != '\0' && strncmp (jq, buf, 8) == 0 && jq[8] == ' ')
         {
             if (jieri->len > 0) jieri=g_string_append(jieri, delimiter);
-            jieri=g_string_append(jieri, jq_day[1]);
+            jieri=g_string_append(jieri, jq + 9);
         }
-        g_strfreev(jq_day);
     }
 
     if (jieri->len > 0 ) {
@@ -1002,21 +1009,26 @@ gchar* lunar_date_get_constellation  (LunarDate *date)
     gint days;
     gint n;
 
+    g_return_val_if_fail (date != NULL, NULL);
+
     gdate = g_date_new_dmy (date->solar->day, date->solar->month, date->solar->year);
+    if (gdate == NULL)
+        return NULL;
     days = g_date_get_day_of_year (gdate);
+    g_date_free (gdate);
 
     /* 28 February is the 59th days. */
     if (g_date_is_leap_year (date->solar->year) && days > 59) {
         days -= 1;
     }
 
-    for (n=0; n<14; n++) {
+    for (n=0; n < (gint)G_N_ELEMENTS (days_of_constellations); n++) {
         if (days < days_of_constellations[n]) {
             break;
         }
     }
 
-    return g_strdup (twelve_constellations[n]);
+    return g_strdup (_(twelve_constellations[n % (gint)G_N_ELEMENTS (twelve_constellations)]));
 }
 
 /**
@@ -1029,17 +1041,8 @@ gchar* lunar_date_get_constellation  (LunarDate *date)
  **/
 void lunar_date_free (LunarDate *date)
 {
-    g_return_if_fail (date != NULL);
-    g_free(date->solar);
-    g_free(date->lunar);
-    g_free(date->lunar2);
-    g_free(date->gan);
-    g_free(date->zhi);
-    g_free(date->gan2);
-    g_free(date->zhi2);
-    g_hash_table_destroy(date->holiday_solar);
-    g_hash_table_destroy(date->holiday_lunar);
-    g_hash_table_destroy(date->holiday_week);
+    g_return_if_fail (LUNAR_IS_DATE (date));
+    g_object_unref (date);
 }
 
 static void _cl_date_calc_lunar(LunarDate *date, GError **error)
@@ -1095,6 +1098,15 @@ static void _cl_date_calc_solar(LunarDate *date, GError **error)
     date->solar->hour = date->lunar->hour;
 }
 
+static gint _cl_positive_mod (gint value, gint modulus)
+{
+    gint result = value % modulus;
+
+    if (result < 0)
+        result += modulus;
+    return result;
+}
+
 //TODO
 static void _cl_date_calc_ganzhi(LunarDate *date)
 {
@@ -1103,14 +1115,14 @@ static void _cl_date_calc_ganzhi(LunarDate *date)
     year = date->lunar->year - first_lunar_date.year;
     month = year * 12 + date->lunar->month - 1;   /* leap months do not count */
 
-    date->gan->year = (first_gan_date.year + year) % 10;
-    date->zhi->year = (first_zhi_date.year + year) % 12;
-    date->gan->month = (first_gan_date.month + month) % 10;
-    date->zhi->month = (first_zhi_date.month + month) % 12;
-    date->gan->day = (first_gan_date.day + date->days) % 10;
-    date->zhi->day = (first_zhi_date.day + date->days) % 12;
-    date->zhi->hour = ((date->lunar->hour + 1) / 2) % 12;
-    date->gan->hour = (date->gan->day * 12 + date->zhi->hour) % 10;
+    date->gan->year = _cl_positive_mod (first_gan_date.year + year, 10);
+    date->zhi->year = _cl_positive_mod (first_zhi_date.year + year, 12);
+    date->gan->month = _cl_positive_mod (first_gan_date.month + month, 10);
+    date->zhi->month = _cl_positive_mod (first_zhi_date.month + month, 12);
+    date->gan->day = _cl_positive_mod (first_gan_date.day + date->days, 10);
+    date->zhi->day = _cl_positive_mod (first_zhi_date.day + date->days, 12);
+    date->zhi->hour = _cl_positive_mod ((date->lunar->hour + 1) / 2, 12);
+    date->gan->hour = _cl_positive_mod (date->gan->day * 12 + date->zhi->hour, 10);
 }
 
 static void _cl_date_calc_bazi(LunarDate *date)
@@ -1122,14 +1134,14 @@ static void _cl_date_calc_bazi(LunarDate *date)
     year = date->lunar2->year - first_lunar_date.year;
     month = year * 12 + date->lunar2->month - 1;   /* leap months do not count */
 
-    date->gan2->year = (first_gan_date.year + year) % 10;
-    date->zhi2->year = (first_zhi_date.year + year) % 12;
-    date->gan2->month = (first_gan_date.month + month) % 10;
-    date->zhi2->month = (first_zhi_date.month + month) % 12;
-    date->gan2->day = (first_gan_date.day + date->days) % 10;
-    date->zhi2->day = (first_zhi_date.day + date->days) % 12;
-    date->zhi2->hour = ((date->lunar->hour + 1) / 2) % 12;
-    date->gan2->hour = (date->gan2->day * 12 + date->zhi2->hour) % 10;
+    date->gan2->year = _cl_positive_mod (first_gan_date.year + year, 10);
+    date->zhi2->year = _cl_positive_mod (first_zhi_date.year + year, 12);
+    date->gan2->month = _cl_positive_mod (first_gan_date.month + month, 10);
+    date->zhi2->month = _cl_positive_mod (first_zhi_date.month + month, 12);
+    date->gan2->day = _cl_positive_mod (first_gan_date.day + date->days, 10);
+    date->zhi2->day = _cl_positive_mod (first_zhi_date.day + date->days, 12);
+    date->zhi2->hour = _cl_positive_mod ((date->lunar->hour + 1) / 2, 12);
+    date->gan2->hour = _cl_positive_mod (date->gan2->day * 12 + date->zhi2->hour, 10);
 }
 
 /* Compute offset days of a lunar date from the beginning of the table */
@@ -1346,16 +1358,25 @@ static gint _cl_date_make_lunar_month_days(LunarDate *date, gint year)
 static gint _cl_date_get_bazi_lunar (LunarDate *date)
 {
     int m, flag;
+    int year_index;
 
+    year_index = date->solar->year - first_solar_date.year;
     if (date->solar->month==1)
     {
+        if (year_index <= 0) {
+            /* The earliest supported solar date (1900-01-31) is after
+             * Xiaohan, so it belongs to the 12th bazi month of 1899. */
+            date->lunar2->year = date->solar->year - 1;
+            date->lunar2->month = 12;
+            return FALSE;
+        }
         flag = _cmp_date(date->solar->month,
                          date->solar->day,
                          1,
-                         fest[date->solar->year - first_solar_date.year - 1][11]);
+                         fest[year_index - 1][11]);
         if (flag<0)
             date->lunar2->month = 11;
-        else if (flag>0)
+        else
             date->lunar2->month = 12;
         date->lunar2->year = date->solar->year - 1;
         return(flag==0);

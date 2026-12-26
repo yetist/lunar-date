@@ -147,7 +147,7 @@ void show_day_hour_info(BusLunarDate *date, gint year, gint month, gint day, gin
 
     if (strlen(format) < 1) {
         format = "农历：%(NIAN)年%(YUE)月%(RI)\n"
-            "干支：%(Y60)年%(M60)月%(D60)日%(D60)时\n"
+            "干支：%(Y60)年%(M60)月%(D60)日%(H60)时\n"
             "生肖：%(shengxiao)";
     }
 
