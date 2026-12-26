@@ -89,7 +89,7 @@ gint _cmp_date (gint month1, gint day1, gint month2, gint day2)
  * year_jieqi:
  *
  * 传回 year 年第 n 个节气的日期(公历).
- * 以小寒为第0个节气. 1900-2100年应该没问题.
+ * 以小寒为第0个节气. 仅 1901-2100 年有内置节气数据.
  **/
 void year_jieqi(int year, int n, char* result)
 {
@@ -112,10 +112,19 @@ void year_jieqi(int year, int n, char* result)
         N_("L\303\254d\305\215ng"), N_("Xi\307\216oxu\304\233"), N_("D\303\240xu\304\233"), N_("D\305\215ngzh\303\254")
     };
 
+    if (result == NULL)
+        return;
+    result[0] = '\0';
+    if (year < 1901 ||
+        year >= 1901 + (gint)G_N_ELEMENTS (solar_terms_data_list) ||
+        n < 0 || n >= 24)
+        return;
+
     data = solar_terms_data_list[year-1901];
     x = data >> (2*n);
     day = enc_vector_list[n] +  (x % 4);
-    g_sprintf(result, "%04d%02d%02d %s", year, (n+2)/2, day, _(solar_term_name[n]));
+    g_snprintf(result, LUNAR_DATE_JIEQI_STR_LEN,
+               "%04d%02d%02d %s", year, (n+2)/2, day, _(solar_term_name[n]));
 }
 
 /* Compute the number of days from the Solar date BYEAR.1.1 */

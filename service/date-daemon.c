@@ -77,15 +77,12 @@ gboolean date_get_holiday (BusLunarDate *object,
     lunar_date_set_solar_date(daemon->date, year, month, day, (guint8) hour, &error);
     if (error != NULL ) {
         g_dbus_method_invocation_return_error (invocation, g_quark_from_static_string(DATE_DBUS_NAME), error->code, "%s", error->message);
-        return FALSE;
+        g_error_free (error);
+        return TRUE;
     }
     holiday = lunar_date_get_holiday(daemon->date, delimiter);
-    if (holiday == NULL) {
-        bus_lunar_date_complete_holiday (object, invocation, delimiter);
-    } else {
-        bus_lunar_date_complete_holiday (object, invocation, holiday);
-        g_free(holiday);
-    }
+    bus_lunar_date_complete_holiday (object, invocation, holiday != NULL ? holiday : "");
+    g_free(holiday);
     return TRUE;
 }
 
@@ -106,10 +103,11 @@ gboolean date_get_strftime (BusLunarDate *object,
     lunar_date_set_solar_date(daemon->date, year, month, day, (guint8) hour, &error);
     if (error != NULL ) {
         g_dbus_method_invocation_return_error (invocation, g_quark_from_static_string(DATE_DBUS_NAME), error->code, "%s", error->message);
-        return FALSE;
+        g_error_free (error);
+        return TRUE;
     }
     result = lunar_date_strftime(daemon->date, format);
-    bus_lunar_date_complete_strftime (object, invocation, result);
+    bus_lunar_date_complete_strftime (object, invocation, result != NULL ? result : "");
     g_free(result);
     return TRUE;
 }
@@ -131,10 +129,11 @@ gboolean date_get_calendar(BusLunarDate *object,
     lunar_date_set_solar_date(daemon->date, year, month, day , (guint8) hour, &error);
     if (error != NULL ) {
         g_dbus_method_invocation_return_error (invocation, g_quark_from_static_string(DATE_DBUS_NAME), error->code, "%s", error->message);
-        return FALSE;
+        g_error_free (error);
+        return TRUE;
     }
     result = lunar_date_get_calendar(daemon->date, max);
-    bus_lunar_date_complete_calendar(object, invocation, result);
+    bus_lunar_date_complete_calendar(object, invocation, result != NULL ? result : "");
     g_free(result);
     return TRUE;
 }
@@ -205,9 +204,7 @@ static void date_daemon_dispose (GObject *object)
 
     daemon = DATE_DAEMON (object);
 
-    if (daemon->date != NULL){
-        lunar_date_free(daemon->date);
-    }
+    g_clear_pointer (&daemon->date, lunar_date_free);
 
     if (daemon->skeleton != NULL)
     {
@@ -279,5 +276,8 @@ static void date_daemon_init (DateDaemon *daemon)
 
 DateDaemon* date_daemon_new (GMainLoop *loop, gboolean replace)
 {
-    return g_object_new (DATE_TYPE_DAEMON, "loop", loop, NULL);
+    return g_object_new (DATE_TYPE_DAEMON,
+                         "loop", loop,
+                         "replace", replace,
+                         NULL);
 }

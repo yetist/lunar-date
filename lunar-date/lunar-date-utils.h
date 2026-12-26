@@ -15,6 +15,7 @@
 G_BEGIN_DECLS
 
 #define REFERENCE_YEAR	1201
+#define LUNAR_DATE_JIEQI_STR_LEN 64
 
 typedef struct	_CLDate				 CLDate;
 
