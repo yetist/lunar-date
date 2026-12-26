@@ -175,3 +175,16 @@ endif
 if get_option('tests')
   subdir('tests')
 endif
+
+summary({
+  'Version': meson.project_version(),
+  'Prefix': get_option('prefix'),
+}, section: 'Project')
+
+summary({
+  'D-Bus service': get_option('service'),
+  'Tests': get_option('tests'),
+  'API documentation': get_option('docs'),
+  'GObject Introspection': get_option('introspection'),
+  'Vala VAPI (requires introspection)': get_option('vapi') and get_option('introspection'),
+}, bool_yn: true, section: 'Options')
